@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="utf-8" />
+    <title>사다리/룰렛 게임</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+        /* 공통 스타일 */
+        * { box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #f0f2f5; }
+        .controls { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; align-items: center; justify-content: center; }
+        input[type=number], input[type=text] { padding: 6px; border: 1px solid #888; border-radius: 4px; }
+        input[type=number] { width: 100px; }
+        button { padding: 8px 12px; border: none; cursor: pointer; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); background: #1f6feb; color: #fff; font-weight: 600; }
+        button.secondary { background: #555; }
+        #wrapper { overflow-x: auto; }
+
+        /* 사다리 게임 스타일 */
+        .lane-inputs { display: flex; }
+        .lane { display: flex; flex-direction: column; align-items: center; }
+        .lane input.name { width: 100%; padding: 6px; border-radius: 4px; border: 2px solid transparent; transition: border .2s; cursor: pointer; }
+        .result-box { width: 100%; padding: 6px; border: 1px dashed #666; border-radius: 4px; background: #fff; text-align: center; visibility: hidden; }
+        .ladder-container { position: relative; }
+        svg.base { display: block; }
+        svg.highlight { pointer-events: none; }
+        #resultsRow { display: flex; margin-top: 12px; }
+        #ladder-result { margin-top: 10px; font-weight: bold; font-size: 18px; text-align: center; }
+        #ladder-results-list { text-align: left; margin-top: 10px; }
+        #ladder-results-list ul { list-style-type: none; padding: 0; margin: 0; }
+        #ladder-results-list li { margin-bottom: 5px; }
+
+        /* 룰렛 게임 스타일 */
+        #roulette-game-container { text-align: center; }
+        #roulette-flex-container { display: flex; justify-content: center; align-items: flex-start; gap: 20px; }
+        #wheelCanvas { border: 1px solid #000; display: block; }
+        #roulette-result { margin-top: 10px; font-weight: bold; font-size: 18px; }
+        #roulette-items-list { margin-top: 10px; text-align: left; padding: 0; }
+        #roulette-items-list ul { list-style-type: none; padding: 0; margin: 0; }
+        #roulette-items-list li { margin-bottom: 5px; }
+    </style>
+</head>
+<body>
+    <div class="controls">
+        <button onclick="showGame('ladder')">사다리 게임</button>
+        <button onclick="showGame('roulette')">룰렛 게임</button>
+    </div>
+
+    <!-- 사다리 게임 UI -->
+    <div id="ladder-game-container">
+        <h2>사다리 게임</h2>
+        <div class="controls">
+            <input id="rouletteItems" type="text" placeholder="예: 박정호*2, 김태양, 유소연" />
+            <button id="addRouletteBtn">이름 설정</button>
+            <button id="shuffleNames">이름 섞기</button>
+            <input id="penaltyItems" type="text" placeholder="예: 벌칙A, 벌칙B" />
+            <button id="addPenaltyBtn">벌칙 설정</button>
+            <button id="shuffle">벌칙 섞기</button>
+            <button id="showResults">전체 결과보기</button>
+            <button id="reset" class="secondary">초기화</button>
+        </div>
+    
+        <div id="wrapper">
+            <div class="lane-inputs" id="ladderheader"></div>
+            <div class="ladder-container">
+                <svg id="base-svg" class="base"></svg>
+            </div>
+            <div id="ladder-result"></div>
+            <div id="ladder-results-list"></div>
+        </div>
+    </div>
+
+    <!-- 룰렛 게임 UI -->
+    <div id="roulette-game-container" style="display: none;">
+        <h1>룰렛 게임</h1>
+        <div class="controls">
+            <input id="rouletteItems_roulette" type="text" placeholder="예: 박정호*2, 김태양, 유소연">
+            <button onclick="addRouletteItems_roulette()">항목 추가</button>
+            <button onclick="spinWheel()">돌리기</button>
+            <button onclick="shuffleRoulette()">섞기</button>
+            <button onclick="resetRoulette()">초기화</button>
+        </div>
+        
+        <div id="roulette-flex-container">
+            <div id="roulette-items-list"></div>
+            <canvas id="wheelCanvas" width="400" height="400"></canvas>
+        </div>
+        
+        <div id="roulette-result"></div>
+    </div>
+
+    <script>
+        // 게임 전환 기능
+        function showGame(gameName) {
+            document.getElementById('ladder-game-container').style.display = 'none';
+            document.getElementById('roulette-game-container').style.display = 'none';
+            document.getElementById(`${gameName}-game-container`).style.display = 'block';
+        }
+
+        // 초기 화면 설정 (사다리 게임)
+        window.onload = function() {
+            showGame('ladder');
+        };
+
+        // ===================================
+        // 사다리 게임 스크립트
+        // ===================================
+        const maxuser = 50;
+        let users = [], penalties = [], gridlines = [], displayedResults = {};
+        
+        // 수정된 부분: 뚜렷한 색상 팔레트
+        const colors = [
+            '#FF6F61', '#6B5B95', '#88B04B', '#F7CAC9', '#92A8D1', 
+            '#FFC72C', '#DD4124', '#D65076', '#45B8AC', '#EFC050',
+            '#5B5B5B', '#DE1A1A', '#F984A0', '#C0C0C0', '#FFD700',
+            '#FF5733', '#C70039', '#900C3F', '#581845', '#FFC300'
+        ];
+        
+        function randomColor(index) {
+            return colors[index % colors.length];
+        }
+
+        function shuffleArray(arr) {
+            for (let i = arr.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [arr[i], arr[j]] = [arr[j], arr[i]];
+            }
+        }
+
+        function setupDimensions(n) {
+            const w = window.innerWidth - 40;
+            const laneW = Math.max(60, Math.floor(w / n));
+            const h = 400; // 고정된 높이
+            return { laneW, h };
+        }
+
+        function assignPenalties() {
+            const entries = document.getElementById('penaltyItems').value.split(',').map(s => s.trim()).filter(Boolean);
+            const uniquePenalties = [...new Set(entries)];
+            const finalPenalties = uniquePenalties.slice(0, users.length);
+            while (finalPenalties.length < users.length) {
+                finalPenalties.push('통과');
+            }
+            shuffleArray(finalPenalties);
+            penalties = finalPenalties;
+        }
+
+        function renderHeader() {
+            const header = document.getElementById('ladderheader');
+            header.innerHTML = '';
+            const { laneW } = setupDimensions(users.length);
+            users.forEach((u, i) => {
+                const lane = document.createElement('div');
+                lane.className = 'lane';
+                lane.style.width = laneW + 'px';
+                const inp = document.createElement('input');
+                inp.className = 'name';
+                inp.placeholder = u.name || '이름' + (i + 1);
+                inp.value = u.name || '';
+                inp.style.borderColor = u.color;
+                inp.addEventListener('click', () => showResultBox(i));
+                lane.appendChild(inp);
+                header.appendChild(lane);
+            });
+        }
+
+        function buildSVG() {
+            const n = users.length;
+            const { laneW, h } = setupDimensions(n);
+            const svg = document.getElementById('base-svg');
+            svg.setAttribute('width', n * laneW);
+            svg.setAttribute('height', h);
+            gridlines = [];
+            let out = '';
+
+            for (let i = 0; i < n; i++) {
+                const x = i * laneW + laneW / 2;
+                out += `<line x1='${x}' y1='0' x2='${x}' y2='${h}' stroke='#333'/>`;
+            }
+
+            let rungPositions = new Array(n - 1).fill(false);
+            for (let y = 60; y < h - 60; y += 60) {
+                let currentRungPositions = new Array(n - 1).fill(false);
+                for (let i = 0; i < n - 1; i++) {
+                    if (Math.random() < 0.6 && !rungPositions[i] && (i === 0 || !currentRungPositions[i-1])) {
+                        const x1 = i * laneW + laneW / 2;
+                        const x2 = (i + 1) * laneW + laneW / 2;
+                        gridlines.push({ x1, x2, y });
+                        currentRungPositions[i] = true;
+                    }
+                }
+                rungPositions = currentRungPositions;
+            }
+
+            gridlines.forEach(r => out += `<line x1='${r.x1}' y1='${r.y}' x2='${r.x2}' y2='${r.y}' stroke='#444' stroke-width='4'/>`);
+            svg.innerHTML = out;
+        }
+
+        function computePath(i) {
+            const { laneW, h } = setupDimensions(users.length);
+            let x = i * laneW + laneW / 2,
+                y = 0,
+                path = [{ x, y }];
+            gridlines.forEach(r => {
+                if (r.y > y) {
+                    if (Math.abs(r.x1 - x) < 1) {
+                        x = r.x2;
+                        y = r.y;
+                        path.push({ x, y });
+                    } else if (Math.abs(r.x2 - x) < 1) {
+                        x = r.x1;
+                        y = r.y;
+                        path.push({ x, y });
+                    }
+                }
+            });
+            path.push({ x, y: h });
+            return path;
+        }
+
+        function showResultBox(i) {
+            const p = computePath(i);
+            const { laneW } = setupDimensions(users.length);
+            const final = Math.round((p[p.length - 1].x - laneW / 2) / laneW);
+            displayedResults[i] = final;
+            drawHighlights();
+            document.getElementById('ladder-result').textContent = `${users[i].name}의 결과: ${penalties[final] || '통과'}`;
+            document.getElementById('ladder-results-list').innerHTML = '';
+        }
+
+        function drawHighlights() {
+            const svg = document.getElementById('base-svg');
+            svg.querySelectorAll('.highlight').forEach(e => e.remove());
+            Object.keys(displayedResults).forEach((k) => {
+                const path = computePath(+k);
+                const color = users[+k].color;
+                
+                for (let i = 0; i < path.length - 1; i++) {
+                    const p1 = path[i];
+                    const p2 = path[i + 1];
+
+                    const verticalLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                    verticalLine.classList.add('highlight');
+                    verticalLine.setAttribute('stroke', color);
+                    verticalLine.setAttribute('stroke-width', '4');
+                    verticalLine.setAttribute('x1', p1.x);
+                    verticalLine.setAttribute('y1', p1.y);
+                    verticalLine.setAttribute('x2', p1.x);
+                    verticalLine.setAttribute('y2', p2.y);
+                    svg.appendChild(verticalLine);
+                    
+                    if (p1.x !== p2.x) {
+                        const horizontalLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                        horizontalLine.classList.add('highlight');
+                        horizontalLine.setAttribute('stroke', color);
+                        horizontalLine.setAttribute('stroke-width', '4');
+                        horizontalLine.setAttribute('x1', p1.x);
+                        horizontalLine.setAttribute('y1', p2.y);
+                        horizontalLine.setAttribute('x2', p2.x);
+                        horizontalLine.setAttribute('y2', p2.y);
+                        svg.appendChild(horizontalLine);
+                    }
+                }
+            });
+        }
+
+        function showAll() {
+            if (users.length === 0) return;
+            let resultsMap = {};
+            users.forEach((user, i) => {
+                const p = computePath(i);
+                const { laneW } = setupDimensions(users.length);
+                const final = Math.round((p[p.length - 1].x - laneW / 2) / laneW);
+                const penaltyText = penalties[final] || '통과';
+                if (!resultsMap[penaltyText]) {
+                    resultsMap[penaltyText] = [];
+                }
+                resultsMap[penaltyText].push(user.name);
+            });
+
+            const listDiv = document.getElementById('ladder-results-list');
+            listDiv.innerHTML = '<h4>전체 결과:</h4><ul></ul>';
+            const ul = listDiv.querySelector('ul');
+            
+            for (const penalty in resultsMap) {
+                const li = document.createElement('li');
+                li.textContent = `- ${penalty}: ${resultsMap[penalty].join(', ')}`;
+                ul.appendChild(li);
+            }
+            document.getElementById('ladder-result').textContent = '';
+        }
+
+
+        function shuffleNames() {
+            if (users.length === 0) return;
+            shuffleArray(users);
+            displayedResults = {};
+            document.getElementById('ladder-results-list').innerHTML = '';
+            document.getElementById('ladder-result').textContent = '';
+            renderHeader();
+            buildSVG();
+        }
+
+        function shufflePen() {
+            shuffleArray(penalties);
+            displayedResults = {};
+            document.getElementById('ladder-results-list').innerHTML = '';
+            document.getElementById('ladder-result').textContent = '';
+            buildSVG();
+        }
+
+        function resetAll() {
+            users = [];
+            penalties = [];
+            gridlines = [];
+            displayedResults = {};
+            document.getElementById('ladderheader').innerHTML = '';
+            document.getElementById('base-svg').innerHTML = '';
+            const r = document.getElementById('resultsRow');
+            r.innerHTML = '';
+            r.style.display = 'none';
+            document.getElementById('rouletteItems').value = '';
+            document.getElementById('penaltyItems').value = '';
+            document.getElementById('ladder-result').textContent = '';
+            document.getElementById('ladder-results-list').innerHTML = '';
+        }
+
+        document.getElementById('addRouletteBtn').addEventListener('click', addRouletteItems);
+        document.getElementById('addPenaltyBtn').addEventListener('click', addPenaltyItems);
+        document.getElementById('shuffleNames').addEventListener('click', shuffleNames);
+        document.getElementById('shuffle').addEventListener('click', shufflePen);
+        document.getElementById('showResults').addEventListener('click', showAll);
+        document.getElementById('reset').addEventListener('click', resetAll);
+
+        function addRouletteItems() {
+            const raw = document.getElementById('rouletteItems').value;
+            const parts = raw.split(',').map(s => s.trim()).filter(Boolean);
+            const exp = [];
+            parts.forEach(p => {
+                const m = p.match(/^(.*?)\*(\d+)$/);
+                if (m)
+                    for (let i = 0; i < +m[2]; i++) exp.push(m[1]);
+                else exp.push(p);
+            });
+            if (exp.length < 2 || exp.length > maxuser) return alert('2~' + maxuser + '명 범위');
+            
+            // 수정된 부분: 사용자의 이름과 색상을 매핑하여 저장
+            let tempUsers = exp.map((n, i) => ({ name: n, color: randomColor(i) }));
+            users = tempUsers;
+            
+            assignPenalties();
+            displayedResults = {};
+            document.getElementById('ladder-result').textContent = '';
+            document.getElementById('ladder-results-list').innerHTML = '';
+            renderHeader();
+            buildSVG();
+        }
+
+        function addPenaltyItems() {
+            assignPenalties();
+            displayedResults = {};
+            document.getElementById('ladder-results-list').innerHTML = '';
+            document.getElementById('ladder-result').textContent = '';
+        }
+        
+        // ===================================
+        // 룰렛 게임 스크립트
+        // ===================================
+        let wheelItems = [], wheelColors = [], startAngle = 0;
+        let spinTimeout = null, spinAngleStart = 10, spinTime = 0, spinTimeTotal = 0, cumulativeAngle = 0;
+
+        const canvas = document.getElementById('wheelCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function getRandomPastelColor() {
+            const r = Math.floor(Math.random() * 80 + 175);
+            const g = Math.floor(Math.random() * 80 + 175);
+            const b = Math.floor(Math.random() * 80 + 175);
+            return `rgb(${r}, ${g}, ${b})`;
+        }
+        
+        function addRouletteItems_roulette() {
+            const input = document.getElementById('rouletteItems_roulette').value.split(',');
+            let expanded = [];
+            const itemCounts = {};
+
+            input.forEach(i => {
+                i = i.trim();
+                const m = i.match(/(.+?)\*(\d+)/);
+                if (m) {
+                    const name = m[1].trim();
+                    const count = parseInt(m[2], 10);
+                    itemCounts[name] = count;
+                    for (let k = 0; k < count; k++) expanded.push(name);
+                } else if (i) {
+                    itemCounts[i] = (itemCounts[i] || 0) + 1;
+                    expanded.push(i);
+                }
+            });
+            wheelItems = expanded;
+            wheelColors = wheelItems.map(() => getRandomPastelColor());
+            drawWheel();
+            displayRouletteItems(itemCounts);
+        }
+        
+        function displayRouletteItems(counts) {
+            const listDiv = document.getElementById('roulette-items-list');
+            listDiv.innerHTML = '<h4>항목별 개수:</h4><ul></ul>';
+            const ul = listDiv.querySelector('ul');
+            for (const item in counts) {
+                const li = document.createElement('li');
+                li.textContent = `- ${item}: ${counts[item]}개`;
+                ul.appendChild(li);
+            }
+        }
+
+        function shuffleRoulette() {
+            const combined = wheelItems.map((item, i) => ({ item, color: wheelColors[i] }));
+            combined.sort(() => Math.random() - 0.5);
+            wheelItems = combined.map(c => c.item);
+            wheelColors = combined.map(c => c.color);
+            drawWheel();
+        }
+
+        function resetRoulette() {
+            wheelItems = [];
+            wheelColors = [];
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            document.getElementById('roulette-result').textContent = '';
+            document.getElementById('roulette-items-list').innerHTML = '';
+            startAngle = 0;
+            cumulativeAngle = 0;
+            clearTimeout(spinTimeout);
+        }
+
+        function drawWheel() {
+            if (!wheelItems.length) return;
+            const outsideRadius = 160;
+            const textRadius = 120;
+            const insideRadius = 40;
+            const arc = Math.PI * 2 / wheelItems.length;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 2;
+            
+            wheelItems.forEach((item, i) => {
+                const angle = startAngle + i * arc;
+                ctx.fillStyle = wheelColors[i];
+                ctx.beginPath();
+                ctx.arc(200, 200, outsideRadius, angle, angle + arc, false);
+                ctx.arc(200, 200, insideRadius, angle + arc, angle, true);
+                ctx.fill();
+                ctx.stroke();
+            });
+
+            wheelItems.forEach((item, i) => {
+                const angle = startAngle + i * arc;
+                ctx.save();
+                ctx.fillStyle = 'black';
+                ctx.translate(200 + Math.cos(angle + arc / 2) * textRadius, 200 + Math.sin(angle + arc / 2) * textRadius);
+                ctx.rotate(angle + arc / 2);
+                ctx.font = '16px Arial';
+                ctx.fillText(item, -ctx.measureText(item).width / 2, 0);
+                ctx.restore();
+            });
+            
+            // 고정 핀
+            ctx.fillStyle = 'red';
+            ctx.beginPath();
+            ctx.moveTo(190, 30);
+            ctx.lineTo(210, 30);
+            ctx.lineTo(200, 50);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        function spinWheel() {
+            if (!wheelItems.length) return;
+            if (spinTimeout) clearTimeout(spinTimeout);
+            
+            spinAngleStart = Math.random() * 10 + 10;
+            spinTimeTotal = Math.random() * 3000 + 4000;
+            
+            spinTime = 0;
+            cumulativeAngle = 0;
+            rotateWheel();
+        }
+
+        function rotateWheel() {
+            spinTime += 30;
+            const spinAngle = spinAngleStart - easeOut(spinTime, 0, spinAngleStart, spinTimeTotal);
+            const delta = (spinAngle * Math.PI / 180);
+            startAngle += delta;
+            cumulativeAngle += Math.abs(delta);
+            drawWheel();
+            if (spinTime >= spinTimeTotal && cumulativeAngle >= 20 * Math.PI * 2) {
+                stopRotateWheel();
+                return;
+            }
+            spinTimeout = setTimeout(rotateWheel, 30);
+        }
+
+        function stopRotateWheel() {
+            clearTimeout(spinTimeout);
+            if (!wheelItems.length) return;
+            const arc = Math.PI * 2 / wheelItems.length;
+            const degrees = (startAngle * 180 / Math.PI + 90) % 360;
+            let index = Math.floor((360 - degrees) / (arc * 180 / Math.PI)) % wheelItems.length;
+            
+            if (index < 0) index = wheelItems.length + index;
+            
+            document.getElementById('roulette-result').textContent = `당첨: ${wheelItems[index]}`;
+        }
+
+        function easeOut(t, b, c, d) {
+            t /= d;
+            return b + c * (t * t * t + -3 * t * t + 3 * t);
+        }
+    </script>
+</body>
+</html>
